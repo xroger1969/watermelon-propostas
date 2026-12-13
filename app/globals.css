@@ -6084,3 +6084,47 @@ button { cursor: pointer; }
   width: 100%;
   min-height: 48px;
 }
+
+
+/* WhatsApp business isolation — three deliberately visible, compact inboxes. */
+.crm-brand-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .55rem;
+  margin: 0 0 1rem;
+}
+.crm-brand-tabs .chip {
+  min-height: 2.8rem;
+  padding-inline: 1.15rem;
+}
+.crm-essential-routing {
+  margin: 1rem 0;
+  padding: .85rem 1rem;
+  border: 1px solid #d5e0dc;
+  border-radius: 12px;
+  background: #f6f9f7;
+  color: #183c31;
+}
+.crm-essential-routing p { margin: 0 0 .7rem; }
+.crm-essential-routing-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+}
+.crm-essential-routing-actions .button {
+  min-height: 2.5rem;
+  padding: .55rem .85rem;
+  flex: 0 1 auto;
+}
+.crm-essential-routing-messages {
+  margin: .75rem 0 1rem;
+  padding: .65rem .85rem;
+  border: 1px solid #d5e0dc;
+  border-radius: 12px;
+}
+.crm-essential-routing-messages summary { cursor: pointer; font-weight: 650; }
+.crm-essential-routing-messages p { overflow-wrap: anywhere; }
+@media (max-width: 650px) {
+  .crm-brand-tabs .chip { flex: 1 1 auto; }
+  .crm-essential-routing-actions .button { flex: 1 1 auto; }
+}
