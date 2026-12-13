@@ -126,3 +126,56 @@ test('payment callback uses the appropriate authenticated RPC and returns a revi
     assert.equal(calls.length, 1);
   }
 });
+
+
+test('automotive WhatsApp cannot be accepted, declined or charged as tourism', () => {
+  const calls = [];
+  const request = {
+    ...fixture('customer_replied', 'manual'),
+    source: 'whatsapp', business_line: 'autovalor',
+    items: [], proposals: [],
+    messages: [{ id: 'm-auto', direction: 'inbound', text_body: 'Viatura do Standvirtual' }],
+  };
+  const r = render(request, { onClassify: brand => calls.push(brand) });
+  assert.equal(r.button('Aceitar'), undefined);
+  assert.equal(r.button('Recusar'), undefined);
+  assert.equal(r.button('Enviar dados de pagamento'), undefined);
+  assert.equal(r.button('WhatsApp'), undefined);
+  assert.ok(text(r.tree).includes('Viatura do Standvirtual'));
+  r.button('É turismo').props.onClick();
+  assert.deepEqual(calls, ['watermelon']);
+});
+
+test('unknown WhatsApp stays reviewable; explicit tourism is not blocked', () => {
+  const calls = [];
+  const unknown = render({
+    ...fixture('customer_replied', 'manual'),
+    source: 'whatsapp', business_line: 'unclassified',
+    messages: [{ id: 'm-unknown', direction: 'inbound', text_body: 'Bom dia' }],
+  }, { onClassify: brand => calls.push(brand) });
+  assert.ok(unknown.button('É turismo'));
+  assert.ok(unknown.button('É automóvel'));
+  assert.equal(unknown.button('Aceitar'), undefined);
+  unknown.button('É automóvel').props.onClick();
+  assert.deepEqual(calls, ['autovalor']);
+
+  const tourism = render({ ...fixture('customer_replied', 'manual'), source: 'whatsapp', business_line: 'watermelon' });
+  assert.ok(tourism.button('WhatsApp'));
+  assert.ok(tourism.button('Aceitar'));
+});
+
+test('business separation follows inbound at database boundary and never deletes messages', () => {
+  const sql = fs.readFileSync(path.join(root, 'database/crm-business-separation-20261213.sql'), 'utf8');
+  assert.match(sql, /CREATE TRIGGER watermelon_init_request_business/);
+  assert.match(sql, /CREATE TRIGGER watermelon_classify_inbound_business/);
+  assert.match(sql, /NEW.direction <> 'inbound'/);
+  assert.match(sql, /v_current = 'unclassified' THEN v_signal/);
+  assert.match(sql, /v_current = v_signal THEN v_current/);
+  assert.match(sql, /ELSE 'unclassified'/);
+  assert.doesNotMatch(sql, /\bDELETE FROM\b/i);
+  assert.doesNotMatch(sql, /\bTRUNCATE\b/i);
+  assert.match(admin, /const \[businessFilter, setBusinessFilter\]/);
+  assert.match(admin, /onClassify=\{\(brand\) => void classifyWhatsApp/);
+  assert.match(admin, /if \(\(request\.business_line \|\| "watermelon"\) !== businessFilter\) return false/);
+  assert.match(admin, /if \(!advancedMode \|\| \(request\.business_line \|\| "watermelon"\) !== "watermelon"\)/);
+});
