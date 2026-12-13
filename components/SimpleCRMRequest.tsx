@@ -16,6 +16,7 @@ const labels: Record<CRMStatus, string> = {
 const undecided = new Set<CRMStatus>(["new", "in_review", "awaiting_customer", "customer_replied", "proposal_drafting", "proposal_sent"]);
 
 type ActivePanel = "whatsapp" | "email" | "proposal" | null;
+type BusinessLine = "watermelon" | "autovalor" | "unclassified";
 
 function date(value: string | null) {
   if (!value) return "Data por definir";
@@ -23,7 +24,7 @@ function date(value: string | null) {
   return Number.isNaN(parsed.getTime()) ? value : new Intl.DateTimeFormat("pt-PT", { day: "numeric", month: "short", year: "numeric" }).format(parsed);
 }
 
-export default function SimpleCRMRequest({ request, busy, onAccept, onDecline, onPayment, onPaid, onChanged }: {
+export default function SimpleCRMRequest({ request, busy, onAccept, onDecline, onPayment, onPaid, onChanged, onClassify }: {
   request: CRMRequest;
   busy: boolean;
   onAccept: () => void;
@@ -31,6 +32,7 @@ export default function SimpleCRMRequest({ request, busy, onAccept, onDecline, o
   onPayment: () => Promise<string>;
   onPaid: () => void;
   onChanged: () => void | Promise<void>;
+  onClassify?: (business: BusinessLine) => void;
 }) {
   const [preparedMessage, setPreparedMessage] = useState<{ text: string; version: number }>();
   const [paymentBusy, setPaymentBusy] = useState(false);
@@ -38,8 +40,10 @@ export default function SimpleCRMRequest({ request, busy, onAccept, onDecline, o
   const [activePanel, setActivePanel] = useState<ActivePanel>(null);
   const panel = useRef<HTMLDivElement>(null);
   const total = request.proposals[0]?.total ?? request.estimated_total;
-  const canPay = ["accepted", "awaiting_payment"].includes(request.status);
-  const canPrepareProposal = request.items.length > 0;
+  const businessLine = request.business_line || "watermelon";
+  const needsTriage = request.source === "whatsapp" && businessLine !== "watermelon";
+  const canPay = !needsTriage && ["accepted", "awaiting_payment"].includes(request.status);
+  const canPrepareProposal = !needsTriage && request.items.length > 0;
 
   function showPanel(next: Exclude<ActivePanel, null>) {
     setError("");
@@ -70,7 +74,7 @@ export default function SimpleCRMRequest({ request, busy, onAccept, onDecline, o
     <article className="crm-essential-card" id={"crm-request-" + request.id} aria-label={"Pedido " + request.reference}>
       <header className="crm-essential-heading">
         <div><h2>{request.contact?.name || "Cliente"}</h2><small>{request.reference} · {date(request.created_at)}</small></div>
-        <span className={"status-pill status-" + request.status}>{labels[request.status]}</span>
+        <span className={"status-pill status-" + request.status}>{needsTriage ? (businessLine === "autovalor" ? "Automóveis" : "Por identificar") : labels[request.status]}</span>
       </header>
 
       <div className="crm-essential-items">
@@ -90,13 +94,29 @@ export default function SimpleCRMRequest({ request, busy, onAccept, onDecline, o
         {total !== null && <strong className="crm-essential-total">{new Intl.NumberFormat("pt-PT", { style: "currency", currency: request.currency || "EUR" }).format(total)}</strong>}
       </div>
 
-      <div className="crm-essential-primary-actions" aria-label="Comunicar ou preparar proposta">
+      {request.source === "whatsapp" && <section className="crm-essential-routing" aria-label="Classificação do contacto">
+        <p><strong>Área:</strong> {businessLine === "watermelon" ? "Turismo" : businessLine === "autovalor" ? "Automóveis — AutoValorPT / Samucar" : "Por identificar"}</p>
+        {needsTriage && <p>Este contacto não é uma reserva turística confirmada. Não é possível aceitar, recusar ou cobrar antes de o classificar como turismo.</p>}
+        <div className="crm-essential-routing-actions">
+          {businessLine !== "watermelon" && <button type="button" className="button button-outline" disabled={busy} onClick={() => onClassify?.("watermelon")}>É turismo</button>}
+          {businessLine !== "autovalor" && <button type="button" className="button button-outline" disabled={busy} onClick={() => onClassify?.("autovalor")}>É automóvel</button>}
+          {businessLine !== "unclassified" && <button type="button" className="button button-ghost" disabled={busy} onClick={() => onClassify?.("unclassified")}>Por identificar</button>}
+        </div>
+      </section>}
+      {needsTriage && <details className="crm-essential-routing-messages">
+        <summary>Consultar mensagens recebidas ({request.messages.filter(item => item.direction === "inbound").length})</summary>
+        {request.messages.filter(item => item.direction === "inbound").map(item => (
+          <p key={item.id}>{item.text_body || "Mensagem sem texto (imagem, áudio ou anexo)."}</p>
+        ))}
+        <p>O contacto mantém-se no WhatsApp Business. O CRM não envia respostas automaticamente.</p>
+      </details>}
+      {!needsTriage && <div className="crm-essential-primary-actions" aria-label="Comunicar ou preparar proposta">
         {request.contact?.phone && <button className="button button-primary" type="button" onClick={() => showPanel("whatsapp")}>WhatsApp</button>}
         {request.contact?.email && <button className="button button-outline" type="button" onClick={() => showPanel("email")}>Email</button>}
         {canPrepareProposal && <button className="button button-outline" type="button" onClick={() => showPanel("proposal")}>Fazer proposta</button>}
-      </div>
+      </div>}
 
-      {activePanel && <div ref={panel} className="crm-essential-active-panel">
+      {!needsTriage && activePanel && <div ref={panel} className="crm-essential-active-panel">
         {activePanel === "whatsapp" && request.contact?.phone && (
           <WhatsAppConversation request={request} onChanged={onChanged} compact preparedMessage={preparedMessage} />
         )}
@@ -109,12 +129,12 @@ export default function SimpleCRMRequest({ request, busy, onAccept, onDecline, o
       </div>}
 
       <div className="crm-essential-actions">
-        {undecided.has(request.status) && <>
+        {!needsTriage && undecided.has(request.status) && <>
           <button className="button button-primary" disabled={busy} onClick={onAccept} type="button">Aceitar</button>
           <button className="button button-outline" disabled={busy} onClick={onDecline} type="button">Recusar</button>
         </>}
         {canPay && <button className="button button-primary" disabled={busy || paymentBusy} onClick={() => void preparePayment()} type="button">{paymentBusy ? "A preparar…" : "Enviar dados de pagamento"}</button>}
-        {request.status === "awaiting_payment" && <button className="button button-outline" disabled={busy} onClick={onPaid} type="button">Confirmar pagamento recebido</button>}
+        {!needsTriage && request.status === "awaiting_payment" && <button className="button button-outline" disabled={busy} onClick={onPaid} type="button">Confirmar pagamento recebido</button>}
       </div>
 
       {error && <p className="admin-error" role="alert">{error}</p>}
