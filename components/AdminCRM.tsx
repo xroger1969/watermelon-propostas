@@ -124,6 +124,8 @@ type CRMBooking = {
   site_promotion_label: string | null;
 };
 
+type BusinessLine = "watermelon" | "autovalor" | "unclassified";
+
 export type CRMRequest = {
   id: string;
   reference: string;
@@ -132,6 +134,7 @@ export type CRMRequest = {
   kind: "personalized_proposal" | "direct_booking" | "manual";
   status: CRMStatus;
   source: string;
+  business_line: BusinessLine;
   currency: string;
   estimated_total: number | null;
   customer_notes: string | null;
@@ -353,6 +356,7 @@ export default function AdminCRM() {
   const [manualWhatsAppText, setManualWhatsAppText] = useState("");
   const [pendingReviewRequestId, setPendingReviewRequestId] = useState<string | null>(null);
   const [filter, setFilter] = useState<Filter>("all");
+  const [businessFilter, setBusinessFilter] = useState<BusinessLine>("watermelon");
   const [workspaceView, setWorkspaceView] = useState<"operations" | "marketing">("operations");
   const [advancedMode, setAdvancedMode] = useState(false);
   const [showGetYourGuide, setShowGetYourGuide] = useState(false);
@@ -2101,22 +2105,42 @@ export default function AdminCRM() {
     setEditing(null);
   }
 
+  async function classifyWhatsApp(request: CRMRequest, businessLine: BusinessLine) {
+    if (!supabase || request.source !== "whatsapp" || editing !== null) return;
+    if (businessLine === request.business_line) return;
+    setEditing(request.id);
+    setMessage("");
+    const { error } = await supabase.from("watermelon_requests")
+      .update({ business_line: businessLine })
+      .eq("id", request.id).eq("source", "whatsapp")
+      .eq("business_line", request.business_line)
+      .select("id").single();
+    if (error) {
+      setMessage("Não foi possível classificar esta conversa: " + error.message);
+    } else {
+      await loadCRM();
+      setMessage("Conversa classificada. Não foi enviada nenhuma mensagem.");
+    }
+    setEditing(null);
+  }
+
   const counts = useMemo(
     () =>
       countCRMRequests(
-        requests.map((request) => ({
+        requests.filter((request) => (request.business_line || "watermelon") === businessFilter).map((request) => ({
           status: request.status,
           dates: bookedDates(request),
         })),
         localIsoDate()
       ),
-    [requests]
+    [requests, businessFilter]
   );
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
 
     const matches = requests.filter((request) => {
+      if ((request.business_line || "watermelon") !== businessFilter) return false;
       const filterMatch =
         filter === "all" ||
         (filter === "whatsapp" ? hasBusinessWhatsAppMessages(request.messages) : filter === "today"
@@ -2162,13 +2186,17 @@ export default function AdminCRM() {
     }
 
     return matches;
-  }, [requests, filter, query]);
+  }, [requests, filter, query, businessFilter]);
 
   const filteredContacts = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return contacts;
-
-    return contacts.filter((contact) =>
+    const eligibleContactIds = new Set(
+      requests.filter((request) => (request.business_line || "watermelon") === businessFilter)
+        .map((request) => request.contact?.id).filter(Boolean)
+    );
+    return contacts.filter((contact) => (
+      eligibleContactIds.has(contact.id) || (businessFilter === "watermelon" && contact.source !== "whatsapp")
+    )).filter((contact) =>
       [
         contact.name,
         contact.email,
@@ -2182,9 +2210,9 @@ export default function AdminCRM() {
         .toLowerCase()
         .includes(q)
     );
-  }, [contacts, query]);
+  }, [contacts, query, requests, businessFilter]);
 
-  const contactCount = contacts.length;
+  const contactCount = filteredContacts.length;
 
   const viewTitle =
     filter === "contacts"
@@ -2535,6 +2563,19 @@ export default function AdminCRM() {
         </div>
       ) : (
         <>
+      <nav className="crm-brand-tabs" aria-label="Separação de atividades do WhatsApp">
+        {([
+          ["watermelon", "Turismo"],
+          ["autovalor", "Automóveis"],
+          ["unclassified", "Por identificar"],
+        ] as Array<[BusinessLine, string]>).map(([value, label]) => (
+          <button key={value} type="button" className={businessFilter === value ? "chip chip-active" : "chip"}
+            aria-pressed={businessFilter === value}
+            onClick={() => { setBusinessFilter(value); setFilter("all"); setQuery(""); }}>
+            {label} ({requests.filter((request) => (request.business_line || "watermelon") === value).length})
+          </button>
+        ))}
+      </nav>
       <div className="crm-toolbar">
         <div className="crm-filter-set">
           <div className="admin-filters crm-filters">
@@ -2664,7 +2705,7 @@ export default function AdminCRM() {
 
           {filteredContacts.map((contact) => {
             const relatedRequests = requests.filter(
-              (request) => request.contact?.id === contact.id
+              (request) => request.contact?.id === contact.id && (request.business_line || "watermelon") === businessFilter
             );
 
             return (
@@ -2812,12 +2853,12 @@ export default function AdminCRM() {
             latestProposal?.payment_status === "not_requested" &&
             request.status === "accepted";
 
-          if (!advancedMode) return <SimpleCRMRequest key={request.id} request={request} busy={busy}
+          if (!advancedMode || (request.business_line || "watermelon") !== "watermelon") return <SimpleCRMRequest key={request.id} request={request} busy={busy}
             onAccept={() => void (request.kind === "direct_booking" ? acceptDirectBooking(request) : acceptProposalRequest(request, false))}
             onDecline={() => void (request.kind === "direct_booking" ? declineDirectBooking(request, false) : changeStatus(request, "declined", false))}
             onPayment={() => prepareSimplePayment(request)}
             onPaid={() => void (request.kind === "direct_booking" ? markDirectBookingPaid(request) : confirmProposalPayment(request))}
-            onChanged={loadCRM} />;
+            onChanged={loadCRM} onClassify={(brand) => void classifyWhatsApp(request, brand)} />;
           return (
             <article className="crm-request-card" id={"crm-request-" + request.id} key={request.id}>
               <header className="crm-request-header">
